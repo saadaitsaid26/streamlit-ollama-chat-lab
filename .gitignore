@@ -1,0 +1,28 @@
+# Environnements virtuels
+.venv/
+.venv-app/
+venv/
+env/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# Secrets et fichiers locaux
+.streamlit/secrets.toml
+.env
+tmp/
+
+# Fichiers locaux
+docs/
+
+# Système et éditeurs
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
