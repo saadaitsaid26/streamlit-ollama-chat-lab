@@ -6,7 +6,7 @@ import ollama
 import pandas as pd
 import streamlit as st
 
-from llm_lab.client import generate
+from llm_lab.client import generate, resources
 
 st.set_page_config(page_title="ENSET · Chatbot local", page_icon="💬", layout="wide")
 st.markdown("""<style>
@@ -145,3 +145,15 @@ else:
                     st.markdown(f"### {result['model']}")
                     st.markdown(result["text"] if result["text"] is not None else "La génération a échoué. Relancez la comparaison.")
             show_metrics([r["metrics"] for r in st.session_state.comparison if r["metrics"]])
+
+st.divider()
+st.subheader("Ressources de la machine")
+@st.fragment(run_every="2s")
+def display_resources():
+    values = resources()
+    cols = st.columns(4)
+    cols[0].metric("CPU", f"{values['cpu_pct']:.0f} %")
+    cols[1].metric("RAM", f"{values['ram_gb']:.1f} Go", f"{values['ram_pct']:.0f} %", delta_color="off")
+    cols[2].metric("GPU", f"{values['gpu_pct']:.0f} %" if "gpu_pct" in values else "Non disponible")
+    cols[3].metric("Mémoire GPU", f"{values['vram_mb']:.0f} Mo" if "vram_mb" in values else "Non disponible")
+display_resources()
