@@ -1,4 +1,4 @@
-"""Interface Streamlit : conversations, exports et mesures locales."""
+"""Application Streamlit : conversations, comparaison et mesures locales."""
 import json
 from uuid import uuid4
 
@@ -19,6 +19,8 @@ st.caption("Un espace pour échanger avec vos modèles locaux et comparer leurs 
 
 with st.sidebar:
     st.header("Votre espace")
+    mode = st.radio("Mode", ["Conversation", "Comparaison des modèles"])
+    st.divider()
     st.subheader("Paramètres de génération")
     temperature = st.slider("Température", 0.0, 2.0, 0.7, 0.1)
     top_k = st.slider("Top-k", 1, 100, 40)
@@ -62,47 +64,84 @@ def show_metrics(rows):
         st.subheader("Mesures de génération")
         frame = pd.DataFrame(rows)
         st.dataframe(frame[["Modèle", "Temps (s)", "Tokens", "Tokens/s", "TTFT (s)"]].round(3), hide_index=True, width="stretch")
-        st.caption("Temps et TTFT mesurés côté client. Tokens/s = tokens / durée de génération Ollama.")
+        resource_columns = {"cpu_pct_mean": "CPU moyen (%)", "ram_gb_max": "Pic RAM (Go)",
+                            "gpu_pct_mean": "GPU moyen (%)", "vram_mb_max": "Pic mémoire GPU (Mo)"}
+        st.dataframe(frame[["Modèle", *resource_columns]].rename(columns=resource_columns).round(2), hide_index=True, width="stretch")
+        st.caption("Temps et TTFT mesurés côté client. Tokens/s = tokens / durée de génération Ollama. Ressources : moyennes et pics du système entier, pas du seul modèle. GPU NVIDIA si disponible.")
+        if len(rows) > 1:
+            st.bar_chart(frame.set_index("Modèle")[["Temps (s)"]])
+            st.bar_chart(frame.set_index("Modèle")[["Tokens/s"]])
 
 
-with st.sidebar:
-    st.divider()
-    if st.button("Nouvelle conversation", width="stretch"):
-        new_conversation()
-    keys = list(st.session_state.conversations)
-    labels = [f"{i + 1} · {st.session_state.conversations[k]['title']}" for i, k in enumerate(keys)]
-    label = st.selectbox("Conversations de cette session", labels,
-                         index=keys.index(st.session_state.active))
-    current = keys[labels.index(label)]
-    st.session_state.active = current
-    if st.button("Supprimer la conversation", width="stretch"):
-        del st.session_state.conversations[current]
-        if not st.session_state.conversations:
-            new_conversation()
-        else:
-            st.session_state.active = next(iter(st.session_state.conversations))
-        st.rerun()
-    selected_model = st.selectbox("Modèle", models)
-conversation = st.session_state.conversations[st.session_state.active]
-st.subheader(conversation["title"])
-for message in conversation["messages"]:
-    with st.chat_message(message["role"]):
-        st.markdown(message["content"])
-prompt = st.chat_input("Que voulez-vous me demander ?")
-if prompt:
-    messages = conversation["messages"] + [{"role": "user", "content": prompt}]
-    with st.chat_message("user"):
-        st.markdown(prompt)
-    with st.chat_message("assistant"):
-        text, metrics = answer(selected_model, messages, st.empty())
-    if text is not None:
-        conversation["messages"] = messages + [{"role": "assistant", "content": text}]
-        conversation["metrics"].append(metrics)
-        if len(messages) == 1:
-            conversation["title"] = prompt[:45]
-        st.rerun()
-if conversation["messages"]:
+if mode == "Conversation":
     with st.sidebar:
-        st.download_button("Télécharger en TXT", "\n\n".join(f"{m['role']} : {m['content']}" for m in conversation["messages"]), "conversation.txt", mime="text/plain")
-        st.download_button("Télécharger en JSON", json.dumps(conversation["messages"], ensure_ascii=False, indent=2), "conversation.json", mime="application/json")
-show_metrics(conversation["metrics"])
+        st.divider()
+        if st.button("Nouvelle conversation", width="stretch"):
+            new_conversation()
+        keys = list(st.session_state.conversations)
+        labels = [f"{i + 1} · {st.session_state.conversations[k]['title']}" for i, k in enumerate(keys)]
+        label = st.selectbox("Conversations de cette session", labels,
+                             index=keys.index(st.session_state.active))
+        current = keys[labels.index(label)]
+        st.session_state.active = current
+        if st.button("Supprimer la conversation", width="stretch"):
+            del st.session_state.conversations[current]
+            if not st.session_state.conversations:
+                new_conversation()
+            else:
+                st.session_state.active = next(iter(st.session_state.conversations))
+            st.rerun()
+        selected_model = st.selectbox("Modèle", models)
+    conversation = st.session_state.conversations[st.session_state.active]
+    st.subheader(conversation["title"])
+    for message in conversation["messages"]:
+        with st.chat_message(message["role"]):
+            st.markdown(message["content"])
+    prompt = st.chat_input("Que voulez-vous me demander ?")
+    if prompt:
+        messages = conversation["messages"] + [{"role": "user", "content": prompt}]
+        with st.chat_message("user"):
+            st.markdown(prompt)
+        with st.chat_message("assistant"):
+            text, metrics = answer(selected_model, messages, st.empty())
+        if text is not None:
+            conversation["messages"] = messages + [{"role": "assistant", "content": text}]
+            conversation["metrics"].append(metrics)
+            if len(messages) == 1:
+                conversation["title"] = prompt[:45]
+            st.rerun()
+    if conversation["messages"]:
+        with st.sidebar:
+            st.download_button("Télécharger en TXT", "\n\n".join(f"{m['role']} : {m['content']}" for m in conversation["messages"]), "conversation.txt", mime="text/plain")
+            st.download_button("Télécharger en JSON", json.dumps(conversation["messages"], ensure_ascii=False, indent=2), "conversation.json", mime="application/json")
+    show_metrics(conversation["metrics"])
+else:
+    st.subheader("Une question, deux regards")
+    st.caption("La question et les paramètres sont identiques. Les modèles passent successivement pour limiter la concurrence matérielle.")
+    if len(models) < 2:
+        st.info("Installez au moins deux modèles pour les comparer.")
+    else:
+        a, b = st.columns(2)
+        left = a.selectbox("Premier modèle", models)
+        right = b.selectbox("Second modèle", [m for m in models if m != left])
+        with st.form("comparison_form"):
+            question = st.text_area("Votre question")
+            submitted = st.form_submit_button("Comparer les réponses")
+        if submitted and question.strip():
+            results = []
+            columns = st.columns(2)
+            for column, model in zip(columns, [left, right]):
+                with column:
+                    st.markdown(f"### {model}")
+                    text, metrics = answer(model, [{"role": "user", "content": question}], st.empty())
+                    results.append({"model": model, "text": text, "metrics": metrics})
+            st.session_state.comparison = results
+            st.rerun()
+        elif submitted:
+            st.warning("Saisissez une question pour lancer la comparaison.")
+        if "comparison" in st.session_state:
+            for column, result in zip(st.columns(2), st.session_state.comparison):
+                with column:
+                    st.markdown(f"### {result['model']}")
+                    st.markdown(result["text"] if result["text"] is not None else "La génération a échoué. Relancez la comparaison.")
+            show_metrics([r["metrics"] for r in st.session_state.comparison if r["metrics"]])
