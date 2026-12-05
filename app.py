@@ -1,4 +1,7 @@
-"""Interface Streamlit pour dialoguer avec un modèle local."""
+"""Interface Streamlit : conversations, exports et mesures locales."""
+import json
+from uuid import uuid4
+
 import ollama
 import pandas as pd
 import streamlit as st
@@ -32,32 +35,74 @@ if not models:
     st.warning("Aucun modèle installé. Installez les modèles avec ollama pull llama3.2 et ollama pull qwen:0.5b.")
     st.stop()
 
-selected_model = st.sidebar.selectbox("Modèle", models)
-if "messages" not in st.session_state:
-    st.session_state.messages = []
-for message in st.session_state.messages:
+
+def new_conversation():
+    key = str(uuid4())
+    st.session_state.conversations[key] = {"title": "Nouvelle conversation", "messages": [], "metrics": []}
+    st.session_state.active = key
+
+
+if "conversations" not in st.session_state:
+    st.session_state.conversations = {}
+    new_conversation()
+
+
+def answer(model, messages, placeholder):
+    try:
+        with st.spinner(f"{model} prépare sa réponse…"):
+            text, metrics = generate(model, messages, options, placeholder.markdown)
+        return text, metrics
+    except Exception as exc:
+        st.error(f"La génération a échoué pour {model} : {exc}")
+        return None, None
+
+
+def show_metrics(rows):
+    if rows:
+        st.subheader("Mesures de génération")
+        frame = pd.DataFrame(rows)
+        st.dataframe(frame[["Modèle", "Temps (s)", "Tokens", "Tokens/s", "TTFT (s)"]].round(3), hide_index=True, width="stretch")
+        st.caption("Temps et TTFT mesurés côté client. Tokens/s = tokens / durée de génération Ollama.")
+
+
+with st.sidebar:
+    st.divider()
+    if st.button("Nouvelle conversation", width="stretch"):
+        new_conversation()
+    keys = list(st.session_state.conversations)
+    labels = [f"{i + 1} · {st.session_state.conversations[k]['title']}" for i, k in enumerate(keys)]
+    label = st.selectbox("Conversations de cette session", labels,
+                         index=keys.index(st.session_state.active))
+    current = keys[labels.index(label)]
+    st.session_state.active = current
+    if st.button("Supprimer la conversation", width="stretch"):
+        del st.session_state.conversations[current]
+        if not st.session_state.conversations:
+            new_conversation()
+        else:
+            st.session_state.active = next(iter(st.session_state.conversations))
+        st.rerun()
+    selected_model = st.selectbox("Modèle", models)
+conversation = st.session_state.conversations[st.session_state.active]
+st.subheader(conversation["title"])
+for message in conversation["messages"]:
     with st.chat_message(message["role"]):
         st.markdown(message["content"])
-
 prompt = st.chat_input("Que voulez-vous me demander ?")
 if prompt:
-    messages = st.session_state.messages + [{"role": "user", "content": prompt}]
+    messages = conversation["messages"] + [{"role": "user", "content": prompt}]
     with st.chat_message("user"):
         st.markdown(prompt)
     with st.chat_message("assistant"):
-        placeholder = st.empty()
-        try:
-            with st.spinner(f"{selected_model} prépare sa réponse…"):
-                text, metrics = generate(selected_model, messages, options, placeholder.markdown)
-        except Exception as exc:
-            st.error(f"La génération a échoué pour {selected_model} : {exc}")
-            text, metrics = None, None
+        text, metrics = answer(selected_model, messages, st.empty())
     if text is not None:
-        st.session_state.messages = messages + [{"role": "assistant", "content": text}]
-        st.session_state.metrics = [metrics]
+        conversation["messages"] = messages + [{"role": "assistant", "content": text}]
+        conversation["metrics"].append(metrics)
+        if len(messages) == 1:
+            conversation["title"] = prompt[:45]
         st.rerun()
-
-if st.session_state.get("metrics"):
-    st.subheader("Mesures de génération")
-    frame = pd.DataFrame(st.session_state.metrics)
-    st.dataframe(frame[["Modèle", "Temps (s)", "Tokens", "Tokens/s", "TTFT (s)"]].round(3), hide_index=True, width="stretch")
+if conversation["messages"]:
+    with st.sidebar:
+        st.download_button("Télécharger en TXT", "\n\n".join(f"{m['role']} : {m['content']}" for m in conversation["messages"]), "conversation.txt", mime="text/plain")
+        st.download_button("Télécharger en JSON", json.dumps(conversation["messages"], ensure_ascii=False, indent=2), "conversation.json", mime="application/json")
+show_metrics(conversation["metrics"])
